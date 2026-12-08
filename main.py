@@ -2,7 +2,8 @@ import json
 import os
 import urllib.parse
 import urllib.request
-import urllib.error
+from datetime import datetime, timezone
+from pathlib import Path
 
 API_KEY = os.environ["SERPAPI_API_KEY"]
 
@@ -13,6 +14,8 @@ OUTBOUND_DATES = [
 ]
 
 RETURN_DATE = "2027-07-25"
+HISTORY_FILE = Path("data/history.json")
+
 
 def search_flights(outbound_date):
     params = {
@@ -47,23 +50,46 @@ def search_flights(outbound_date):
     return data
 
 
+def load_history():
+    if not HISTORY_FILE.exists():
+        return []
+
+    with HISTORY_FILE.open("r", encoding="utf-8") as file:
+        return json.load(file)
+
+
+def save_history(history):
+    HISTORY_FILE.parent.mkdir(parents=True, exist_ok=True)
+
+    with HISTORY_FILE.open("w", encoding="utf-8") as file:
+        json.dump(history, file, ensure_ascii=False, indent=2)
+
+
 def main():
+    timestamp = datetime.now(timezone.utc).isoformat()
+    history = load_history()
+
+    successful_searches = 0
+    errors = []
+
     print("SOUTH AFRICA FLIGHT MONITOR")
-    print("Origem: BSB | Destinos: JNB, CPT, DUR")
-    print("Passageiros: 2 adultos | Bagagem de mão solicitada")
+    print("BSB -> JNB / CPT / DUR")
+    print("2 adultos | 2 bagagens de mão solicitadas")
     print("=" * 50)
 
-    all_results = []
-
     for date in OUTBOUND_DATES:
-        print(f"\nConsultando ida em {date}...")
+        print(f"\nPesquisando ida em {date}...")
 
         try:
             data = search_flights(date)
+            successful_searches += 1
+
+            flights_found = 0
 
             for group in ("best_flights", "other_flights"):
                 for itinerary in data.get(group, []):
                     flights = itinerary.get("flights", [])
+
                     if not flights:
                         continue
 
@@ -73,42 +99,49 @@ def main():
                         .get("id", "N/A")
                     )
 
-                    all_results.append({
-                        "date": date,
+                    record = {
+                        "searched_at": timestamp,
+                        "outbound_date": date,
+                        "return_date": RETURN_DATE,
                         "destination": destination,
-                        "price": itinerary.get("price"),
+                        "price_brl": itinerary.get("price"),
                         "airlines": sorted(set(
                             f.get("airline", "N/A") for f in flights
                         )),
-                        "duration": itinerary.get("total_duration"),
+                        "duration_minutes": itinerary.get("total_duration"),
                         "stops": len(itinerary.get("layovers", [])),
-                        "group": group,
-                    })
+                        "result_group": group,
+                        "carry_on_requested": 2,
+                        "booking_token": itinerary.get("booking_token"),
+                    }
 
-            print("Consulta concluída.")
+                    history.append(record)
+                    flights_found += 1
+
+            print(f"Consulta concluída. Itinerários: {flights_found}")
 
         except Exception as error:
-            print(f"Erro na consulta de {date}: {error}")
+            message = f"{date}: {error}"
+            errors.append(message)
+            print("ERRO:", message)
 
-    valid = [r for r in all_results if r["price"] is not None]
-    valid.sort(key=lambda r: r["price"])
+    if successful_searches == 0:
+        raise RuntimeError(
+            "Nenhuma consulta foi concluída. Histórico não atualizado."
+        )
+
+    save_history(history)
 
     print("\n" + "=" * 50)
-    print("MELHORES RESULTADOS ENCONTRADOS")
+    print("HISTÓRICO ATUALIZADO")
+    print("Consultas concluídas:", successful_searches)
+    print("Total de registros históricos:", len(history))
+    print("Arquivo:", HISTORY_FILE)
 
-    if not valid:
-        print("Nenhum itinerário com preço disponível.")
-    else:
-        for item in valid[:10]:
-            print(
-                f"R$ {item['price']} | "
-                f"Ida: {item['date']} | "
-                f"Destino: {item['destination']} | "
-                f"Companhia: {', '.join(item['airlines'])} | "
-                f"Escalas: {item['stops']}"
-            )
-
-    print("\nTotal de itinerários encontrados:", len(valid))
+    if errors:
+        print("Consultas com erro:", len(errors))
+        for error in errors:
+            print(error)
 
 
 if __name__ == "__main__":
