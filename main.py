@@ -41,8 +41,15 @@ FMT_DATA = "%Y-%m-%d %H:%M"
 COLUNAS = [
     "consultado_em", "rota", "origem", "destino_ida", "volta_de", "ida", "volta",
     "adultos", "preco_total", "preco_por_pessoa", "companhias", "escalas",
-    "duracao_min", "nivel_preco", "link",
+    "duracao_min", "nivel_preco", "link", "itinerario_ida",
 ]
+
+CIDADES = {
+    "GRU": "São Paulo", "JNB": "Joanesburgo", "CPT": "Cidade do Cabo",
+    "BSB": "Brasília", "LAD": "Luanda", "ADD": "Adis Abeba", "DXB": "Dubai",
+    "DOH": "Doha", "LIS": "Lisboa", "IST": "Istambul", "GIG": "Rio de Janeiro",
+}
+DIAS_SEMANA = ["seg", "ter", "qua", "qui", "sex", "sáb", "dom"]
 
 
 def brl(v):
@@ -123,7 +130,25 @@ def melhor_opcao(resposta, adultos):
         "duracao_min": o.get("total_duration", ""),
         "nivel_preco": resposta.get("price_insights", {}).get("price_level", ""),
         "link": resposta.get("search_metadata", {}).get("google_flights_url", ""),
+        "itinerario_ida": json.dumps(extrair_itinerario(o), ensure_ascii=False),
     }
+
+
+def extrair_itinerario(opcao):
+    """Guarda só o que a mensagem precisa: trechos (voo, horários) e conexões.
+    Obs.: na 1ª etapa da busca o Google Flights detalha apenas o trecho de IDA."""
+    trechos = [{
+        "de": t.get("departure_airport", {}).get("id", "?"),
+        "para": t.get("arrival_airport", {}).get("id", "?"),
+        "saida": t.get("departure_airport", {}).get("time", ""),
+        "chegada": t.get("arrival_airport", {}).get("time", ""),
+        "cia": t.get("airline", ""),
+        "voo": t.get("flight_number", ""),
+        "duracao": t.get("duration", 0),
+    } for t in opcao.get("flights", [])]
+    conexoes = [{"id": c.get("id", "?"), "nome": c.get("name", ""),
+                 "duracao": c.get("duration", 0)} for c in opcao.get("layovers", [])]
+    return {"trechos": trechos, "conexoes": conexoes, "duracao": opcao.get("total_duration", 0)}
 
 
 # ---------------------------------------------------------------- histórico
@@ -140,6 +165,15 @@ def ler_historico():
 
 def gravar_historico(linhas):
     HISTORICO.parent.mkdir(parents=True, exist_ok=True)
+    if HISTORICO.exists():  # migra arquivos antigos que ainda não têm as colunas novas
+        with HISTORICO.open(encoding="utf-8") as f:
+            leitor = csv.DictReader(f)
+            antigas, cabecalho = list(leitor), leitor.fieldnames
+        if cabecalho != COLUNAS:
+            with HISTORICO.open("w", newline="", encoding="utf-8") as f:
+                w = csv.DictWriter(f, fieldnames=COLUNAS, extrasaction="ignore")
+                w.writeheader()
+                w.writerows(antigas)
     novo = not HISTORICO.exists()
     with HISTORICO.open("a", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=COLUNAS, extrasaction="ignore")
@@ -204,32 +238,147 @@ def resumo_markdown(agora, linhas, falhas, cfg, campea, dias):
     return "\n".join(md)
 
 
-def mensagem_telegram(agora, linhas, falhas, campea, dias, campea_e_de_hoje, reenvio=False):
+def hhmm(data_hora):
+    return data_hora[11:16] if len(data_hora) >= 16 else "--:--"
+
+
+def duracao(minutos):
+    try:
+        m = int(float(minutos))
+    except (TypeError, ValueError):
+        return "?"
+    return f"{m // 60}h{m % 60:02d}"
+
+
+def data_extenso(data_iso):
+    d = datetime.strptime(data_iso[:10], "%Y-%m-%d")
+    return f"{DIAS_SEMANA[d.weekday()]} {d:%d/%m}"
+
+
+def cidade(codigo):
+    return f"{CIDADES.get(codigo, codigo)} ({codigo})"
+
+
+def ler_itinerario(l):
+    try:
+        return json.loads(l.get("itinerario_ida") or "{}")
+    except json.JSONDecodeError:
+        return {}
+
+
+def bloco_oferta(l, cabecalho):
+    """Cartão completo de uma oferta: rota, preço, voos da ida com horários, volta."""
     e = html.escape
-    titulo = "🔁 <b>Reenvio da última consulta</b>\n" if reenvio else ""
-    msg = [f"{titulo}✈️ <b>São Paulo → África do Sul</b> ({e(agora)})",
-           "<i>valores por pessoa, ida e volta</i>", ""]
+    it = ler_itinerario(l)
+    trechos, conexoes = it.get("trechos", []), it.get("conexoes", [])
+    origem, destino, volta_de = l["origem"], l["destino_ida"], l["volta_de"]
+    tipo = "🔀 rota aberta" if destino != volta_de else "🔁 ida e volta"
+    linhas = [
+        cabecalho,
+        f"🗺️ <b>{e(origem)} → {e(destino)}</b> · volta <b>{e(volta_de)} → {e(origem)}</b> ({tipo})",
+        f"💵 <b>{brl(float(l['preco_por_pessoa']))}</b> por pessoa "
+        f"<i>(total {brl(float(l['preco_total']))})</i>",
+        "",
+        f"🛫 <b>IDA · {data_extenso(l['ida'])}</b>",
+    ]
+    if trechos:
+        for i, t in enumerate(trechos):
+            dia_extra = ""
+            if t["chegada"][:10] and t["saida"][:10] and t["chegada"][:10] != t["saida"][:10]:
+                dia_extra = " <i>(+1 dia)</i>"
+            linhas.append(f"   🕐 {hhmm(t['saida'])} {e(cidade(t['de']))}")
+            linhas.append(f"   ✈️ {e(t['cia'])} {e(t['voo'])} · ⏱️ {duracao(t['duracao'])}")
+            linhas.append(f"   🕐 {hhmm(t['chegada'])} {e(cidade(t['para']))}{dia_extra}")
+            if i < len(conexoes):
+                c = conexoes[i]
+                linhas.append(f"   🔄 <i>conexão em {e(cidade(c['id']))} · {duracao(c['duracao'])}</i>")
+        paradas = "voo direto" if not conexoes else f"{len(conexoes)} conexão(ões)"
+        linhas.append(f"   ⏳ Total: <b>{duracao(it.get('duracao'))}</b> · {paradas}")
+    else:
+        paradas = "voo direto" if str(l["escalas"]) == "0" else f"{l['escalas']} conexão(ões)"
+        linhas.append(f"   ✈️ {e(l['companhias'])} · {paradas}")
+        linhas.append("   <i>horários detalhados a partir da próxima consulta</i>")
+    linhas += [
+        "",
+        f"🛬 <b>VOLTA · {data_extenso(l['volta'])}</b>",
+        f"   {e(cidade(volta_de))} → {e(cidade(origem))}",
+        f"   <i>horários da volta: abra o link</i>",
+        f"🔗 <a href=\"{e(l['link'])}\">Ver no Google Flights</a>",
+    ]
+    return linhas
+
+
+def mensagem_telegram(agora, linhas, falhas, campea, dias, campea_e_de_hoje, reenvio=False,
+                      detalhar=2):
+    e = html.escape
+    ordenadas = sorted(linhas, key=lambda x: float(x["preco_por_pessoa"]))
+    adultos = ordenadas[0]["adultos"] if ordenadas else "?"
+    sep = "━━━━━━━━━━━━━━━━━━"
+    msg = []
+    if reenvio:
+        msg.append("🔁 <i>Reenvio da última consulta</i>")
+    msg += [
+        "🇿🇦 <b>MONITOR DE PASSAGENS</b> ✈️",
+        "<b>São Paulo → África do Sul</b>",
+        f"📅 Consulta: {e(agora)}",
+        f"👥 {adultos} adultos · 💰 valores por pessoa, ida e volta",
+        sep,
+    ]
+
+    # 🥇 destaque principal
     if campea:
-        quando = "nesta consulta" if reenvio else "HOJE!"
-        novo = f" 🆕 <b>encontrada {quando}</b>" if campea_e_de_hoje else ""
-        msg += [f"🥇 <b>Melhor oferta dos últimos {dias} dias</b>{novo}",
-                f"<a href=\"{e(campea['link'])}\">{e(campea['rota'])}, ida {dia_mes(campea['ida'])}</a>: "
-                f"<b>{brl(campea['preco_por_pessoa'])}</b>", ""]
-    alertas = [l for l in linhas if l.get("alerta")]
+        quando = "nesta consulta" if reenvio else "HOJE"
+        selo = f" 🆕 <b>nova, encontrada {quando}!</b>" if campea_e_de_hoje else \
+            f" <i>(vista em {e(campea['consultado_em'][:10])})</i>"
+        msg += bloco_oferta(campea, f"🥇 <b>MELHOR OFERTA DOS ÚLTIMOS {dias} DIAS</b>{selo}")
+        msg.append(sep)
+
+    # 🚨 alertas
+    alertas = [l for l in ordenadas if l.get("alerta")]
     if alertas:
-        msg.append("🚨 <b>ALERTAS</b>")
+        msg.append("🚨 <b>ALERTAS DE PREÇO</b>")
         for l in alertas:
-            msg.append(f"• <a href=\"{e(l['link'])}\">{e(l['rota'])} {dia_mes(l['ida'])}</a>: "
-                       f"<b>{brl(l['preco_por_pessoa'])}</b> — {e(l['alerta'])}")
-        msg.append("")
-    msg.append("📋 <b>Todas as combinações</b>")
-    for l in sorted(linhas, key=lambda x: x["preco_por_pessoa"]):
-        msg.append(f"{selos(l)}• {e(l['rota'])} {dia_mes(l['ida'])}: {brl(l['preco_por_pessoa'])}"
-                   f" ({e(l['companhias'])}, {l['escalas']} esc.)")
-    msg += ["", f"🏆 = menor preço da rota nos últimos {dias} dias"]
+            msg.append(f"• <a href=\"{e(l['link'])}\">{e(l['rota'])} · {data_extenso(l['ida'])}</a>: "
+                       f"<b>{brl(float(l['preco_por_pessoa']))}</b>\n   └ {e(l['alerta'])}")
+        msg.append(sep)
+
+    # 🥈🥉 próximas melhores da rodada (detalhadas)
+    outras = [l for l in ordenadas if l is not campea][:detalhar]
+    medalhas = ["🥈 <b>2ª MELHOR DA RODADA</b>", "🥉 <b>3ª MELHOR DA RODADA</b>"]
+    if campea is not None and not campea_e_de_hoje and ordenadas:
+        outras = ordenadas[:detalhar]
+        medalhas = ["🏅 <b>MELHOR DESTA RODADA</b>", "🥈 <b>2ª MELHOR DESTA RODADA</b>"]
+    for l, titulo in zip(outras, medalhas):
+        msg += bloco_oferta(l, titulo)
+        msg.append(sep)
+
+    # 📋 todas as opções, compactas
+    msg.append("📋 <b>TODAS AS OPÇÕES</b> (ida → volta · preço/pessoa)")
+    for l in ordenadas:
+        icone = "🔀" if l["destino_ida"] != l["volta_de"] else "🔁"
+        it = ler_itinerario(l)
+        horario = ""
+        if it.get("trechos"):
+            horario = f" · 🕐 {hhmm(it['trechos'][0]['saida'])}"
+        paradas = "direto" if str(l["escalas"]) == "0" else f"{l['escalas']} conex."
+        msg.append(f"{selos(l)}{icone} {e(l['destino_ida'])}→{e(l['volta_de'])} · {dia_mes(l['ida'])}"
+                   f"{horario} · <b>{brl(float(l['preco_por_pessoa']))}</b> · {paradas}")
+    msg += [
+        "",
+        f"<i>🔁 ida e volta · 🔀 rota aberta · 🏆 menor preço da rota em {dias} dias · 🚨 alerta</i>",
+    ]
     if falhas:
-        msg += [f"⚠️ {len(falhas)} consulta(s) com falha: veja a aba Actions."]
-    return "\n".join(msg)
+        msg.append(f"⚠️ {len(falhas)} consulta(s) com falha: veja a aba Actions.")
+    texto = "\n".join(msg)
+    # limite do Telegram: 4.096 caracteres. Primeiro tira os cartões 🥈🥉;
+    # se ainda passar, corta linhas inteiras do fim (nunca no meio de uma tag HTML)
+    if len(texto) > 4000 and detalhar > 0:
+        return mensagem_telegram(agora, linhas, falhas, campea, dias, campea_e_de_hoje,
+                                 reenvio, detalhar=0)
+    while len(texto) > 4000:
+        msg = msg[:-2] + ["…"]
+        texto = "\n".join(msg)
+    return texto
 
 
 def enviar_telegram(texto):

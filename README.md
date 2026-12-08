@@ -72,6 +72,16 @@ Depois abra `https://api.telegram.org/bot<SEU_TOKEN>/getUpdates` e copie o núme
 
 O histórico da primeira fase (saindo de BSB, incluindo Durban) está guardado em `data/historico_bsb_2026-12.csv`.
 
+## A mensagem no Telegram
+
+1. **Cabeçalho**: data da consulta, passageiros.
+2. **🥇 Melhor oferta dos últimos 7 dias**: cartão completo com voos da ida (horários, companhia, nº do voo, conexões, duração).
+3. **🚨 Alertas** de preço.
+4. **🥈 🥉 2ª e 3ª melhores** da rodada, também detalhadas.
+5. **📋 Todas as opções** em uma linha cada (🔁 ida e volta · 🔀 rota aberta).
+
+Obs.: o Google Flights detalha só os voos da **ida** na primeira etapa da busca. Os horários da volta exigiriam 1 busca extra por opção, então ficam no link.
+
 ## Reenviar a última consulta (0 buscas)
 
 `Actions → South Africa Flight Monitor → Run workflow`, marque **"Apenas reenviar o último resultado"** e clique em **Run workflow**.
