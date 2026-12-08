@@ -4,7 +4,7 @@ on:
   workflow_dispatch: {}      # botão "Run workflow" para rodar na hora
   schedule:
     # Dias ímpares às 12:17 UTC = 09:17 em Brasília.
-    # 9 buscas x ~16 execuções/mês ≈ 144 buscas (plano grátis do SerpAPI: 250/mês)
+    # 12 buscas x ~16 execuções/mês ≈ 192 buscas (plano grátis do SerpAPI: 250/mês)
     - cron: "17 12 */2 * *"
 
 permissions:
