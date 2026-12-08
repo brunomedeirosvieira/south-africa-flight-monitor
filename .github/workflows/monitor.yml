@@ -1,0 +1,30 @@
+name: South Africa Flight Monitor
+
+on:
+  workflow_dispatch:
+
+  schedule:
+    # Uma execução a cada dois dias, às 09h17 de Brasília
+    - cron: "17 12 */2 * *"
+
+permissions:
+  contents: read
+
+jobs:
+  monitor:
+    name: Teste do monitor
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Verificar funcionamento
+        run: |
+          echo "South Africa Flight Monitor"
+          echo "Origem: BSB"
+          echo "Destinos: JNB, CPT, DUR"
+          echo "Ida: 10, 11 ou 12/07/2027"
+          echo "Retorno: 25/07/2027"
+          echo "Passageiros: 2 adultos"
+          echo "Bagagem: somente de mão"
+          echo "Status: automação funcionando!"
+          echo "Data UTC: $(date -u)"
