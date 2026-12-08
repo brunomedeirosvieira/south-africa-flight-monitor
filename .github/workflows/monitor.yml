@@ -4,15 +4,14 @@ on:
   workflow_dispatch:
 
   schedule:
-    # A cada dois dias, às 09h17 de Brasília
     - cron: "17 12 */2 * *"
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   monitor:
-    name: Monitorar passagens
+    name: Monitorar e salvar preços
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -25,7 +24,17 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Executar monitor de passagens
+      - name: Executar monitor
         env:
           SERPAPI_API_KEY: ${{ secrets.SERPAPI_API_KEY }}
         run: python main.py
+
+      - name: Salvar histórico no GitHub
+        run: |
+          git config user.name "South Africa Flight Monitor"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/history.json
+          git diff --cached --quiet || (
+            git commit -m "Atualiza histórico de preços"
+            git push
+          )
