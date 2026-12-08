@@ -204,12 +204,14 @@ def resumo_markdown(agora, linhas, falhas, cfg, campea, dias):
     return "\n".join(md)
 
 
-def mensagem_telegram(agora, linhas, falhas, campea, dias, campea_e_de_hoje):
+def mensagem_telegram(agora, linhas, falhas, campea, dias, campea_e_de_hoje, reenvio=False):
     e = html.escape
-    msg = [f"✈️ <b>São Paulo → África do Sul</b> ({e(agora)})",
+    titulo = "🔁 <b>Reenvio da última consulta</b>\n" if reenvio else ""
+    msg = [f"{titulo}✈️ <b>São Paulo → África do Sul</b> ({e(agora)})",
            "<i>valores por pessoa, ida e volta</i>", ""]
     if campea:
-        novo = " 🆕 <b>encontrada HOJE!</b>" if campea_e_de_hoje else ""
+        quando = "nesta consulta" if reenvio else "HOJE!"
+        novo = f" 🆕 <b>encontrada {quando}</b>" if campea_e_de_hoje else ""
         msg += [f"🥇 <b>Melhor oferta dos últimos {dias} dias</b>{novo}",
                 f"<a href=\"{e(campea['link'])}\">{e(campea['rota'])}, ida {dia_mes(campea['ida'])}</a>: "
                 f"<b>{brl(campea['preco_por_pessoa'])}</b>", ""]
@@ -245,9 +247,41 @@ def enviar_telegram(texto):
         print("ERRO ao enviar Telegram:", erro)
 
 
+# ---------------------------------------------------------------- reenvio
+def reenviar_ultima(cfg):
+    """Reenvia ao Telegram a última rodada salva no histórico. Não consulta o SerpAPI (0 buscas)."""
+    historico = ler_historico()
+    if not historico:
+        sys.exit("ERRO: o histórico está vazio. Rode uma consulta normal primeiro.")
+    dias = cfg.get("janela_melhor_oferta_dias", 7)
+    ultima_data = max(h["quando"] for h in historico)
+    ultimas = [h for h in historico if h["quando"] == ultima_data]
+    anteriores = [h for h in historico if h["quando"] < ultima_data]
+    desde = ultima_data - timedelta(days=dias)
+
+    # recalcula os sinais como se fosse o momento daquela rodada
+    for l in ultimas:
+        preco = l["preco_por_pessoa"]
+        l["preco_total"] = float(l["preco_total"])
+        l["alerta"] = motivo_alerta(cfg, preco, precos_anteriores(anteriores, l["rota"], l["ida"]))
+        l["top_janela"] = melhor_da_janela(
+            preco, precos_anteriores(anteriores, l["rota"], l["ida"], desde))
+
+    campea = campea_da_janela(anteriores, ultimas, desde)
+    campea_e_da_rodada = campea is not None and any(campea is l for l in ultimas)
+    agora = ultimas[0]["consultado_em"]
+    print(f"Reenviando {len(ultimas)} resultados da consulta de {agora} (0 buscas no SerpAPI)")
+    print(resumo_markdown(agora, ultimas, [], cfg, campea, dias))
+    enviar_telegram(mensagem_telegram(agora, ultimas, [], campea, dias, campea_e_da_rodada,
+                                      reenvio=True))
+
+
 # ---------------------------------------------------------------- principal
 def main():
     cfg = json.loads(CONFIG.read_text(encoding="utf-8"))
+    if os.getenv("APENAS_REENVIAR", "").lower() == "true":
+        reenviar_ultima(cfg)
+        return
     if not os.getenv("MOCK_DIR") and not os.getenv("SERPAPI_API_KEY"):
         sys.exit("ERRO: defina o secret SERPAPI_API_KEY no GitHub.")
 

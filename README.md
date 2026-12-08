@@ -72,6 +72,11 @@ Depois abra `https://api.telegram.org/bot<SEU_TOKEN>/getUpdates` e copie o núme
 
 O histórico da primeira fase (saindo de BSB, incluindo Durban) está guardado em `data/historico_bsb_2026-12.csv`.
 
+## Reenviar a última consulta (0 buscas)
+
+`Actions → South Africa Flight Monitor → Run workflow`, marque **"Apenas reenviar o último resultado"** e clique em **Run workflow**.
+O monitor lê a última rodada salva em `data/historico.csv` e manda de novo ao Telegram, com os sinais 🚨 🏆 🥇. Não consulta o SerpAPI.
+
 ## Testar sem gastar buscas
 
 ```bash
