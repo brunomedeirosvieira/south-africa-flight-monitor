@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
 
   schedule:
-    # Uma execução a cada dois dias, às 09h17 de Brasília
+    # A cada dois dias, às 09h17 de Brasília
     - cron: "17 12 */2 * *"
 
 permissions:
@@ -12,19 +12,20 @@ permissions:
 
 jobs:
   monitor:
-    name: Teste do monitor
+    name: Monitorar passagens
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
 
     steps:
-      - name: Verificar funcionamento
-        run: |
-          echo "South Africa Flight Monitor"
-          echo "Origem: BSB"
-          echo "Destinos: JNB, CPT, DUR"
-          echo "Ida: 10, 11 ou 12/07/2027"
-          echo "Retorno: 25/07/2027"
-          echo "Passageiros: 2 adultos"
-          echo "Bagagem: somente de mão"
-          echo "Status: automação funcionando!"
-          echo "Data UTC: $(date -u)"
+      - name: Baixar repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Executar monitor de passagens
+        env:
+          SERPAPI_API_KEY: ${{ secrets.SERPAPI_API_KEY }}
+        run: python main.py
