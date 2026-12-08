@@ -1,7 +1,12 @@
 name: South Africa Flight Monitor
 
 on:
-  workflow_dispatch: {}      # botão "Run workflow" para rodar na hora
+  workflow_dispatch:         # botão "Run workflow" para rodar na hora
+    inputs:
+      apenas_reenviar:
+        description: "Apenas reenviar o último resultado ao Telegram (não consulta o SerpAPI)"
+        type: boolean
+        default: false
   schedule:
     # Dias ímpares às 12:17 UTC = 09:17 em Brasília.
     # 12 buscas x ~16 execuções/mês ≈ 192 buscas (plano grátis do SerpAPI: 250/mês)
@@ -34,10 +39,11 @@ jobs:
           SERPAPI_API_KEY: ${{ secrets.SERPAPI_API_KEY }}
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          APENAS_REENVIAR: ${{ inputs.apenas_reenviar }}
         run: python main.py
 
       - name: Salvar histórico no GitHub
-        if: always()
+        if: always() && inputs.apenas_reenviar != true
         run: |
           git config user.name "South Africa Flight Monitor"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
