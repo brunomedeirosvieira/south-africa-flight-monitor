@@ -1,19 +1,24 @@
 name: South Africa Flight Monitor
 
 on:
-  workflow_dispatch:
-
+  workflow_dispatch: {}      # botão "Run workflow" para rodar na hora
   schedule:
+    # Dias ímpares às 12:17 UTC = 09:17 em Brasília.
+    # 9 buscas x ~16 execuções/mês ≈ 144 buscas (plano grátis do SerpAPI: 250/mês)
     - cron: "17 12 */2 * *"
 
 permissions:
-  contents: write
+  contents: write            # para salvar data/historico.csv no repositório
+
+concurrency:
+  group: flight-monitor
+  cancel-in-progress: false
 
 jobs:
   monitor:
     name: Monitorar e salvar preços
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
 
     steps:
       - name: Baixar repositório
@@ -27,14 +32,16 @@ jobs:
       - name: Executar monitor
         env:
           SERPAPI_API_KEY: ${{ secrets.SERPAPI_API_KEY }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: python main.py
 
       - name: Salvar histórico no GitHub
+        if: always()
         run: |
           git config user.name "South Africa Flight Monitor"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/history.json
-          git diff --cached --quiet || (
-            git commit -m "Atualiza histórico de preços"
-            git push
-          )
+          git add data/historico.csv 2>/dev/null || exit 0
+          git diff --cached --quiet && exit 0
+          git commit -m "Atualiza histórico de preços"
+          git push
