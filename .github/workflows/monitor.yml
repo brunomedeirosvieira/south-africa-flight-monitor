@@ -7,9 +7,13 @@ on:
         description: "Apenas reenviar o último resultado ao Telegram (não consulta o SerpAPI)"
         type: boolean
         default: false
+      incluir_vendedor:
+        description: "Buscar quem vende a melhor oferta (+2 buscas no SerpAPI)"
+        type: boolean
+        default: false
   schedule:
     # Dias ímpares às 12:17 UTC = 09:17 em Brasília.
-    # 12 buscas x ~16 execuções/mês ≈ 192 buscas (plano grátis do SerpAPI: 250/mês)
+    # (12 buscas + 2 do vendedor) x ~16 execuções/mês ≈ 224 buscas (plano grátis do SerpAPI: 250/mês)
     - cron: "17 12 */2 * *"
 
 permissions:
@@ -40,6 +44,7 @@ jobs:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           APENAS_REENVIAR: ${{ inputs.apenas_reenviar }}
+          INCLUIR_VENDEDOR: ${{ inputs.incluir_vendedor }}
         run: python main.py
 
       - name: Salvar histórico no GitHub

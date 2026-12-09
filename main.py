@@ -42,6 +42,7 @@ COLUNAS = [
     "consultado_em", "rota", "origem", "destino_ida", "volta_de", "ida", "volta",
     "adultos", "preco_total", "preco_por_pessoa", "companhias", "escalas",
     "duracao_min", "nivel_preco", "link", "itinerario_ida",
+    "itinerario_volta", "vendedores",
 ]
 
 CIDADES = {
@@ -78,11 +79,15 @@ def nome_rota(origem, ida_para, volta_de):
 
 
 # ---------------------------------------------------------------- consulta
-def buscar_voos(cfg, origem, ida_para, volta_de, ida):
-    """Faz UMA busca no SerpAPI (consome 1 crédito do plano)."""
+def buscar_voos(cfg, origem, ida_para, volta_de, ida, token=None):
+    """Faz UMA busca no SerpAPI (consome 1 crédito do plano).
+    token = ("departure_token", "...") busca os voos de VOLTA da opção escolhida;
+    token = ("booking_token", "...") busca QUEM VENDE (sites e preços)."""
     mock = os.getenv("MOCK_DIR")  # modo teste: lê JSON local, não gasta crédito
     if mock:
-        arq = Path(mock) / f"{origem}_{ida_para}-{volta_de}_{ida}.json"
+        sufixo = {None: "", "departure_token": "_volta", "booking_token": "_vendedores"}[
+            token[0] if token else None]
+        arq = Path(mock) / f"{origem}_{ida_para}-{volta_de}_{ida}{sufixo}.json"
         return json.loads(arq.read_text(encoding="utf-8")) if arq.exists() else {"error": "sem mock"}
 
     params = {
@@ -106,6 +111,8 @@ def buscar_voos(cfg, origem, ida_para, volta_de, ida):
             {"departure_id": volta_de, "arrival_id": origem, "date": cfg["data_volta"]},
         ]
         params.update({"type": 3, "multi_city_json": json.dumps(trechos)})
+    if token:
+        params[token[0]] = token[1]
 
     url = f"{SERPAPI_URL}?{urllib.parse.urlencode(params)}"
     req = urllib.request.Request(url, headers={"User-Agent": "SouthAfricaFlightMonitor/3.0"})
@@ -131,7 +138,42 @@ def melhor_opcao(resposta, adultos):
         "nivel_preco": resposta.get("price_insights", {}).get("price_level", ""),
         "link": resposta.get("search_metadata", {}).get("google_flights_url", ""),
         "itinerario_ida": json.dumps(extrair_itinerario(o), ensure_ascii=False),
+        "_departure_token": o.get("departure_token"),
     }
+
+
+def buscar_vendedores(cfg, l):
+    """+2 buscas: (1) escolhe a volta mais barata da oferta; (2) pergunta quem vende."""
+    args = (cfg, l["origem"], l["destino_ida"], l["volta_de"], l["ida"])
+    if not l.get("_departure_token"):
+        return
+    volta = buscar_voos(*args, token=("departure_token", l["_departure_token"]))
+    opcoes = [o for o in volta.get("best_flights", []) + volta.get("other_flights", [])
+              if o.get("booking_token") and isinstance(o.get("price"), (int, float))]
+    if not opcoes:
+        print("Vendedor: nenhuma opção de volta com booking_token")
+        return
+    v = min(opcoes, key=lambda x: x["price"])
+    l["itinerario_volta"] = json.dumps(extrair_itinerario(v), ensure_ascii=False)
+
+    compra = buscar_voos(*args, token=("booking_token", v["booking_token"]))
+    sites = []
+    for b in compra.get("booking_options", []):
+        info = b.get("together") or {}
+        if info.get("book_with") and isinstance(info.get("price"), (int, float)):
+            sites.append({"site": info["book_with"],
+                          "preco_por_pessoa": round(info["price"] / cfg["adultos"], 2)})
+    sites.sort(key=lambda x: x["preco_por_pessoa"])
+    l["vendedores"] = json.dumps(sites[:3], ensure_ascii=False)
+    print("Vendedores:", ", ".join(f"{x['site']} {brl(x['preco_por_pessoa'])}" for x in sites[:3]))
+
+
+def parcelamento(cfg, site):
+    """Procura o site na tabela de referência do config.json (preenchida por você)."""
+    for nome, condicao in cfg.get("parcelamento_referencia", {}).items():
+        if nome.lower() in site.lower() and condicao:
+            return condicao
+    return None
 
 
 def extrair_itinerario(opcao):
@@ -259,18 +301,42 @@ def cidade(codigo):
     return f"{CIDADES.get(codigo, codigo)} ({codigo})"
 
 
-def ler_itinerario(l):
+def ler_json(texto, padrao):
     try:
-        return json.loads(l.get("itinerario_ida") or "{}")
+        return json.loads(texto) if texto else padrao
     except json.JSONDecodeError:
-        return {}
+        return padrao
 
 
-def bloco_oferta(l, cabecalho):
-    """Cartão completo de uma oferta: rota, preço, voos da ida com horários, volta."""
+def ler_itinerario(l, coluna="itinerario_ida"):
+    return ler_json(l.get(coluna), {})
+
+
+def linhas_trechos(it):
     e = html.escape
-    it = ler_itinerario(l)
     trechos, conexoes = it.get("trechos", []), it.get("conexoes", [])
+    linhas = []
+    for i, t in enumerate(trechos):
+        dia_extra = ""
+        if t["chegada"][:10] and t["saida"][:10] and t["chegada"][:10] != t["saida"][:10]:
+            dia_extra = " <i>(+1 dia)</i>"
+        linhas.append(f"   🕐 {hhmm(t['saida'])} {e(cidade(t['de']))}")
+        linhas.append(f"   ✈️ {e(t['cia'])} {e(t['voo'])} · ⏱️ {duracao(t['duracao'])}")
+        linhas.append(f"   🕐 {hhmm(t['chegada'])} {e(cidade(t['para']))}{dia_extra}")
+        if i < len(conexoes):
+            c = conexoes[i]
+            linhas.append(f"   🔄 <i>conexão em {e(cidade(c['id']))} · {duracao(c['duracao'])}</i>")
+    paradas = "voo direto" if not conexoes else f"{len(conexoes)} conexão(ões)"
+    linhas.append(f"   ⏳ Total: <b>{duracao(it.get('duracao'))}</b> · {paradas}")
+    return linhas
+
+
+def bloco_oferta(l, cabecalho, cfg=None):
+    """Cartão completo de uma oferta: rota, preço, vendedores, voos com horários."""
+    e = html.escape
+    cfg = cfg or {}
+    it = ler_itinerario(l)
+    it_volta = ler_itinerario(l, "itinerario_volta")
     origem, destino, volta_de = l["origem"], l["destino_ida"], l["volta_de"]
     tipo = "🔀 rota aberta" if destino != volta_de else "🔁 ida e volta"
     linhas = [
@@ -278,38 +344,38 @@ def bloco_oferta(l, cabecalho):
         f"🗺️ <b>{e(origem)} → {e(destino)}</b> · volta <b>{e(volta_de)} → {e(origem)}</b> ({tipo})",
         f"💵 <b>{brl(float(l['preco_por_pessoa']))}</b> por pessoa "
         f"<i>(total {brl(float(l['preco_total']))})</i>",
-        "",
-        f"🛫 <b>IDA · {data_extenso(l['ida'])}</b>",
     ]
-    if trechos:
-        for i, t in enumerate(trechos):
-            dia_extra = ""
-            if t["chegada"][:10] and t["saida"][:10] and t["chegada"][:10] != t["saida"][:10]:
-                dia_extra = " <i>(+1 dia)</i>"
-            linhas.append(f"   🕐 {hhmm(t['saida'])} {e(cidade(t['de']))}")
-            linhas.append(f"   ✈️ {e(t['cia'])} {e(t['voo'])} · ⏱️ {duracao(t['duracao'])}")
-            linhas.append(f"   🕐 {hhmm(t['chegada'])} {e(cidade(t['para']))}{dia_extra}")
-            if i < len(conexoes):
-                c = conexoes[i]
-                linhas.append(f"   🔄 <i>conexão em {e(cidade(c['id']))} · {duracao(c['duracao'])}</i>")
-        paradas = "voo direto" if not conexoes else f"{len(conexoes)} conexão(ões)"
-        linhas.append(f"   ⏳ Total: <b>{duracao(it.get('duracao'))}</b> · {paradas}")
+    vendedores = ler_json(l.get("vendedores"), [])
+    if vendedores:
+        linhas.append("🛒 Vendido por: " + " · ".join(
+            f"{e(v['site'])} ({brl(v['preco_por_pessoa'])})" for v in vendedores))
+        refs = [(v["site"], parcelamento(cfg, v["site"])) for v in vendedores]
+        refs = [(site, c) for site, c in refs if c]
+        if refs:
+            for site, c in refs:
+                linhas.append(f"💳 {e(site)}: <b>{e(c)}</b>¹")
+            linhas.append("<i>¹ referência da sua tabela, confirme no site</i>")
+        else:
+            linhas.append("💳 <i>parcelamento: confira no site</i>")
+    linhas += ["", f"🛫 <b>IDA · {data_extenso(l['ida'])}</b>"]
+    if it.get("trechos"):
+        linhas += linhas_trechos(it)
     else:
         paradas = "voo direto" if str(l["escalas"]) == "0" else f"{l['escalas']} conexão(ões)"
         linhas.append(f"   ✈️ {e(l['companhias'])} · {paradas}")
         linhas.append("   <i>horários detalhados a partir da próxima consulta</i>")
-    linhas += [
-        "",
-        f"🛬 <b>VOLTA · {data_extenso(l['volta'])}</b>",
-        f"   {e(cidade(volta_de))} → {e(cidade(origem))}",
-        f"   <i>horários da volta: abra o link</i>",
-        f"🔗 <a href=\"{e(l['link'])}\">Ver no Google Flights</a>",
-    ]
+    linhas += ["", f"🛬 <b>VOLTA · {data_extenso(l['volta'])}</b>"]
+    if it_volta.get("trechos"):
+        linhas += linhas_trechos(it_volta)
+    else:
+        linhas += [f"   {e(cidade(volta_de))} → {e(cidade(origem))}",
+                   "   <i>horários da volta: abra o link</i>"]
+    linhas.append(f"🔗 <a href=\"{e(l['link'])}\">Ver no Google Flights</a>")
     return linhas
 
 
 def mensagem_telegram(agora, linhas, falhas, campea, dias, campea_e_de_hoje, reenvio=False,
-                      detalhar=2):
+                      detalhar=2, cfg=None):
     e = html.escape
     ordenadas = sorted(linhas, key=lambda x: float(x["preco_por_pessoa"]))
     adultos = ordenadas[0]["adultos"] if ordenadas else "?"
@@ -330,7 +396,7 @@ def mensagem_telegram(agora, linhas, falhas, campea, dias, campea_e_de_hoje, ree
         quando = "nesta consulta" if reenvio else "HOJE"
         selo = f" 🆕 <b>nova, encontrada {quando}!</b>" if campea_e_de_hoje else \
             f" <i>(vista em {e(campea['consultado_em'][:10])})</i>"
-        msg += bloco_oferta(campea, f"🥇 <b>MELHOR OFERTA DOS ÚLTIMOS {dias} DIAS</b>{selo}")
+        msg += bloco_oferta(campea, f"🥇 <b>MELHOR OFERTA DOS ÚLTIMOS {dias} DIAS</b>{selo}", cfg)
         msg.append(sep)
 
     # 🚨 alertas
@@ -349,7 +415,7 @@ def mensagem_telegram(agora, linhas, falhas, campea, dias, campea_e_de_hoje, ree
         outras = ordenadas[:detalhar]
         medalhas = ["🏅 <b>MELHOR DESTA RODADA</b>", "🥈 <b>2ª MELHOR DESTA RODADA</b>"]
     for l, titulo in zip(outras, medalhas):
-        msg += bloco_oferta(l, titulo)
+        msg += bloco_oferta(l, titulo, cfg)
         msg.append(sep)
 
     # 📋 todas as opções, compactas
@@ -374,7 +440,7 @@ def mensagem_telegram(agora, linhas, falhas, campea, dias, campea_e_de_hoje, ree
     # se ainda passar, corta linhas inteiras do fim (nunca no meio de uma tag HTML)
     if len(texto) > 4000 and detalhar > 0:
         return mensagem_telegram(agora, linhas, falhas, campea, dias, campea_e_de_hoje,
-                                 reenvio, detalhar=0)
+                                 reenvio, detalhar=0, cfg=cfg)
     while len(texto) > 4000:
         msg = msg[:-2] + ["…"]
         texto = "\n".join(msg)
@@ -422,7 +488,7 @@ def reenviar_ultima(cfg):
     print(f"Reenviando {len(ultimas)} resultados da consulta de {agora} (0 buscas no SerpAPI)")
     print(resumo_markdown(agora, ultimas, [], cfg, campea, dias))
     enviar_telegram(mensagem_telegram(agora, ultimas, [], campea, dias, campea_e_da_rodada,
-                                      reenvio=True))
+                                      reenvio=True, cfg=cfg))
 
 
 # ---------------------------------------------------------------- principal
@@ -471,6 +537,19 @@ def main():
         print(f"{selos(linha)}{rotulo}: {brl(preco)}/pessoa "
               f"(total {brl(op['preco_total'])}, {op['companhias']})")
 
+    # 🛒 vendedor + horários da volta da melhor oferta da rodada (+2 buscas)
+    agendado = os.getenv("GITHUB_EVENT_NAME", "") == "schedule" or \
+        os.getenv("INCLUIR_VENDEDOR", "").lower() == "true"
+    if novas and cfg.get("buscar_vendedor", True) and (
+            agendado or not cfg.get("vendedor_somente_agendado", True)):
+        melhor = min(novas, key=lambda x: x["preco_por_pessoa"])
+        try:
+            buscar_vendedores(cfg, melhor)
+        except Exception as erro:  # não derruba a rodada
+            falhas.append(f"vendedor da melhor oferta: {erro}")
+    elif novas:
+        print("(vendedor não consultado: só nas rodadas agendadas, para poupar a cota)")
+
     if novas:
         gravar_historico(novas)
 
@@ -485,7 +564,8 @@ def main():
 
     tem_novidade = any(l["alerta"] or l["top_janela"] for l in novas)
     if novas and (tem_novidade or cfg.get("telegram_resumo_em_toda_rodada", True)):
-        enviar_telegram(mensagem_telegram(agora, novas, falhas, campea, dias, campea_e_de_hoje))
+        enviar_telegram(mensagem_telegram(agora, novas, falhas, campea, dias, campea_e_de_hoje,
+                                          cfg=cfg))
 
     # nenhuma busca deu certo = execução vermelha (o GitHub manda e-mail de falha)
     if not novas:
