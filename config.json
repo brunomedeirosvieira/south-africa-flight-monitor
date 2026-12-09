@@ -1,11 +1,17 @@
 {
-  "origens": ["GRU"],
+  "origens": [
+    "GRU"
+  ],
   "destinos": {
     "JNB": "Joanesburgo",
     "CPT": "Cidade do Cabo"
   },
   "rotas_abertas": true,
-  "datas_ida": ["2027-07-10", "2027-07-11", "2027-07-12"],
+  "datas_ida": [
+    "2027-07-10",
+    "2027-07-11",
+    "2027-07-12"
+  ],
   "data_volta": "2027-07-25",
   "adultos": 2,
   "bagagens_mao": 2,
@@ -14,5 +20,7 @@
   "preco_alvo_por_pessoa": 3500,
   "queda_minima_pct": 5,
   "janela_melhor_oferta_dias": 7,
-  "telegram_resumo_em_toda_rodada": true
+  "telegram_resumo_em_toda_rodada": true,
+  "buscar_vendedor": true,
+  "vendedor_somente_agendado": true
 }

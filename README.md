@@ -68,6 +68,7 @@ Depois abra `https://api.telegram.org/bot<SEU_TOKEN>/getUpdates` e copie o núme
 | `preco_alvo_por_pessoa` | Valor que dispara 🚨 na hora |
 | `queda_minima_pct` | Queda (%) que dispara 🚨 |
 | `janela_melhor_oferta_dias` | Janela dos selos 🏆 e 🥇 |
+| `buscar_vendedor` / `vendedor_somente_agendado` | Liga a busca de vendedor / só nas rodadas agendadas |
 | `telegram_resumo_em_toda_rodada` | `false` = Telegram só quando houver 🚨 ou 🏆 |
 
 O histórico da primeira fase (saindo de BSB, incluindo Durban) está guardado em `data/historico_bsb_2026-12.csv`.
@@ -81,6 +82,20 @@ O histórico da primeira fase (saindo de BSB, incluindo Durban) está guardado e
 5. **📋 Todas as opções** em uma linha cada (🔁 ida e volta · 🔀 rota aberta).
 
 Obs.: o Google Flights detalha só os voos da **ida** na primeira etapa da busca. Os horários da volta exigiriam 1 busca extra por opção, então ficam no link.
+
+## 🛒 Vendedor da melhor oferta
+
+Nas rodadas **agendadas**, o monitor faz **+2 buscas** só para a oferta mais barata da rodada:
+1. escolhe o voo de volta mais barato (e mostra os horários da volta);
+2. pergunta ao Google Flights **quem vende** (ex.: LATAM, Decolar, 123milhas) e por quanto.
+
+O SerpAPI e o Google Flights **não informam parcelamento** (ele muda por promoção e cartão e só aparece no checkout). Por isso a mensagem mostra *parcelamento: veja no site do vendedor*.
+
+Para ver isso numa execução manual, marque **"Buscar quem vende a melhor oferta"** no Run workflow (gasta 2 buscas).
+
+| Configuração | Buscas/mês |
+|---|:-:|
+| 12 buscas + 2 do vendedor, dias ímpares | ~224 de 250 |
 
 ## Reenviar a última consulta (0 buscas)
 
