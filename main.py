@@ -168,13 +168,6 @@ def buscar_vendedores(cfg, l):
     print("Vendedores:", ", ".join(f"{x['site']} {brl(x['preco_por_pessoa'])}" for x in sites[:3]))
 
 
-def parcelamento(cfg, site):
-    """Procura o site na tabela de referência do config.json (preenchida por você)."""
-    for nome, condicao in cfg.get("parcelamento_referencia", {}).items():
-        if nome.lower() in site.lower() and condicao:
-            return condicao
-    return None
-
 
 def extrair_itinerario(opcao):
     """Guarda só o que a mensagem precisa: trechos (voo, horários) e conexões.
@@ -349,14 +342,7 @@ def bloco_oferta(l, cabecalho, cfg=None):
     if vendedores:
         linhas.append("🛒 Vendido por: " + " · ".join(
             f"{e(v['site'])} ({brl(v['preco_por_pessoa'])})" for v in vendedores))
-        refs = [(v["site"], parcelamento(cfg, v["site"])) for v in vendedores]
-        refs = [(site, c) for site, c in refs if c]
-        if refs:
-            for site, c in refs:
-                linhas.append(f"💳 {e(site)}: <b>{e(c)}</b>¹")
-            linhas.append("<i>¹ referência da sua tabela, confirme no site</i>")
-        else:
-            linhas.append("💳 <i>parcelamento: confira no site</i>")
+        linhas.append("💳 <i>parcelamento: veja no site do vendedor</i>")
     linhas += ["", f"🛫 <b>IDA · {data_extenso(l['ida'])}</b>"]
     if it.get("trechos"):
         linhas += linhas_trechos(it)

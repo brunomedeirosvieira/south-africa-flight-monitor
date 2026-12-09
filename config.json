@@ -22,6 +22,5 @@
   "janela_melhor_oferta_dias": 7,
   "telegram_resumo_em_toda_rodada": true,
   "buscar_vendedor": true,
-  "vendedor_somente_agendado": true,
-  "parcelamento_referencia": {}
+  "vendedor_somente_agendado": true
 }
